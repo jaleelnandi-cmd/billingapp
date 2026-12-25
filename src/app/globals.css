@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+html,
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+select,
+textarea {
+  font-size: 16px; /* prevents iOS zoom on focus */
+}
+
+/* Print: only the invoice pages, one A4 page per sheet, 20 rows each. */
+@page {
+  size: A4;
+  margin: 0;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .invoice-pages {
+    zoom: 1 !important;
+  }
+  .invoice-page {
+    margin: 0 !important;
+    box-shadow: none !important;
+    zoom: 1 !important;
+    break-after: page;
+    page-break-after: always;
+  }
+  .invoice-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  .print-area {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+}
