@@ -9,10 +9,33 @@ import { ROWS_PER_PAGE, type BillDto, type BillItemDto } from "@/lib/types";
 import { getSavedBills, saveBillLocally, type SavedBill } from "@/lib/localBillStorage";
 
 type ModalState = { mode: "add" } | { mode: "edit"; item: BillItemDto } | null;
+type DocType = "CASH_INVOICE" | "QUOTATION";
+
+const DOC_TYPE_STORAGE_KEY = "sks_bill_doc_types_v1";
+
+function loadDocTypes(): Record<string, DocType> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(DOC_TYPE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDocType(key: string, docType: DocType) {
+  if (typeof window === "undefined" || !key) return;
+  const current = loadDocTypes();
+  current[key] = docType;
+  localStorage.setItem(DOC_TYPE_STORAGE_KEY, JSON.stringify(current));
+}
 
 export default function BillPage() {
   const router = useRouter();
   const [bill, setBill] = useState<BillDto | null>(null);
+  const [docType, setDocType] = useState<DocType>("CASH_INVOICE");
   const [customerName, setCustomerName] = useState("");
   const [customerMobile, setCustomerMobile] = useState("");
   const [billNoInput, setBillNoInput] = useState("");
@@ -24,10 +47,15 @@ export default function BillPage() {
   const [loading, setLoading] = useState(true);
 
   const persistSnapshot = useCallback(
-    (targetBill: BillDto, name: string, mobile: string, customBillNo?: string) => {
+    (targetBill: BillDto, name: string, mobile: string, customBillNo?: string, nextDocType?: DocType) => {
       const totalAmt = targetBill.items.reduce((s, i) => s + i.amount, 0);
+      const billKey = String(customBillNo ?? targetBill.billNumber);
+      const resolvedDocType = nextDocType ?? docType;
+      saveDocType(String(targetBill.id), resolvedDocType);
+      saveDocType(billKey, resolvedDocType);
+
       const updated = saveBillLocally({
-        billNo: String(customBillNo ?? targetBill.billNumber),
+        billNo: billKey,
         date: targetBill.billDate,
         customerName: name,
         customerMobile: mobile,
@@ -41,10 +69,11 @@ export default function BillPage() {
         })),
         total: totalAmt,
         billId: targetBill.id,
+        docType: resolvedDocType,
       } as any);
       setSavedBills(updated);
     },
-    []
+    [docType]
   );
 
   const load = useCallback(async () => {
@@ -59,11 +88,17 @@ export default function BillPage() {
       const b: BillDto = data.bill;
       setBill(b);
       setCustomerName(b.customerName || "");
-      setBillNoInput(String(b.billNumber ?? ""));
+      const billNoStr = String(b.billNumber ?? "");
+      setBillNoInput(billNoStr);
       const localMatch = getSavedBills().find(
-        (sb: any) => sb.billId === b.id || String(sb.billNo) === String(b.billNumber)
+        (sb: any) => sb.billId === b.id || String(sb.billNo) === billNoStr
       );
       setCustomerMobile(localMatch?.customerMobile || "");
+      const docMap = loadDocTypes();
+      const savedType = (localMatch as any)?.docType || docMap[b.id] || docMap[billNoStr];
+      if (savedType === "QUOTATION" || savedType === "CASH_INVOICE") {
+        setDocType(savedType);
+      }
     }
     setLoading(false);
   }, [router]);
@@ -82,21 +117,31 @@ export default function BillPage() {
     const data = await res.json();
     if (res.ok) {
       setBill(data.bill);
-      setBillNoInput(String(data.bill.billNumber ?? billNoInput));
-      persistSnapshot(data.bill, customerName, customerMobile, String(data.bill.billNumber ?? billNoInput));
+      const nextNo = String(data.bill.billNumber ?? billNoInput);
+      setBillNoInput(nextNo);
+      persistSnapshot(data.bill, customerName, customerMobile, nextNo, docType);
     } else if (patch.billNumber !== undefined) {
-      // Server rejected billNumber edit; keep local override for this session/snapshot
-      persistSnapshot(bill, customerName, customerMobile, patch.billNumber);
+      persistSnapshot(bill, customerName, customerMobile, patch.billNumber, docType);
       setNotice("Bill no. saved locally (server did not update number).");
       setTimeout(() => setNotice(""), 3500);
     }
   }
 
-  function handleSelectSavedBill(sb: SavedBill & { billId?: string }) {
+  function handleDocTypeChange(nextType: DocType) {
+    setDocType(nextType);
+    if (bill) {
+      persistSnapshot(bill, customerName, customerMobile, billNoInput || String(bill.billNumber), nextType);
+    }
+  }
+
+  function handleSelectSavedBill(sb: SavedBill & { billId?: string; docType?: DocType }) {
     setShowBillList(false);
     setBillNoInput(String(sb.billNo));
     setCustomerName(sb.customerName || "");
     setCustomerMobile(sb.customerMobile || "");
+    if (sb.docType === "QUOTATION" || sb.docType === "CASH_INVOICE") {
+      setDocType(sb.docType);
+    }
     if (sb.billId) {
       router.push(`/bill?id=${encodeURIComponent(sb.billId)}`);
     } else if (bill) {
@@ -144,13 +189,17 @@ export default function BillPage() {
   const pages = Math.max(1, Math.ceil(bill.items.length / ROWS_PER_PAGE));
   const card = "rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200";
   const displayBillNo = billNoInput || String(bill.billNumber);
+  const isQuotation = docType === "QUOTATION";
+  const docNumberLabel = isQuotation ? "Quotation No." : "Cash Invoice No.";
 
   return (
     <main className="flex min-h-dvh flex-col pb-3">
       <header className="sticky top-0 z-20 flex items-center justify-between bg-slate-900 px-4 py-3 text-white">
         <div>
           <p className="text-xs text-slate-300">Logged in as {bill.mobile}</p>
-          <p className="text-base font-bold">New Bill #{displayBillNo}</p>
+          <p className="text-base font-bold">
+            {isQuotation ? "Quotation" : "Cash Invoice"} #{displayBillNo}
+          </p>
         </div>
         <button onClick={logout} className="rounded-lg bg-white/10 px-3 py-1.5 text-sm font-semibold">
           Logout
@@ -163,6 +212,19 @@ export default function BillPage() {
         </section>
 
         <section className={`${card} grid gap-3`}>
+          {/* Simple inline row selector above customer name */}
+          <div className="rounded-xl border-2 border-slate-900 bg-white px-3 py-2">
+            <select
+              aria-label="Document type"
+              value={docType}
+              onChange={(e) => handleDocTypeChange(e.target.value as DocType)}
+              className="w-full cursor-pointer bg-transparent text-center text-lg font-extrabold tracking-wide text-slate-950 outline-none"
+            >
+              <option value="CASH_INVOICE">CASH INVOICE</option>
+              <option value="QUOTATION">QUOTATION</option>
+            </select>
+          </div>
+
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600" htmlFor="cust">
               Customer name
@@ -173,7 +235,7 @@ export default function BillPage() {
               onChange={(e) => setCustomerName(e.target.value)}
               onBlur={() => {
                 if (customerName !== bill.customerName) saveHeader({ customerName });
-                persistSnapshot(bill, customerName, customerMobile, displayBillNo);
+                persistSnapshot(bill, customerName, customerMobile, displayBillNo, docType);
               }}
               placeholder="Enter customer name"
               className="w-full rounded-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
@@ -191,7 +253,7 @@ export default function BillPage() {
               maxLength={15}
               value={customerMobile}
               onChange={(e) => setCustomerMobile(e.target.value.replace(/[^\d+ ]/g, ""))}
-              onBlur={() => persistSnapshot(bill, customerName, customerMobile, displayBillNo)}
+              onBlur={() => persistSnapshot(bill, customerName, customerMobile, displayBillNo, docType)}
               placeholder="Enter customer mobile number"
               className="w-full rounded-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
             />
@@ -200,7 +262,7 @@ export default function BillPage() {
           <div className="grid grid-cols-2 gap-3">
             <div className="relative">
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600" htmlFor="bill-no">
-                Bill no. (Editable / Search)
+                {docNumberLabel}
               </label>
               <input
                 id="bill-no"
@@ -217,7 +279,7 @@ export default function BillPage() {
                   setBillNoInput(e.target.value);
                   setShowBillList(true);
                 }}
-                placeholder="Bill no."
+                placeholder={docNumberLabel}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-3 font-bold text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
               />
 
@@ -323,7 +385,7 @@ export default function BillPage() {
           </button>
           <button
             onClick={() => {
-              persistSnapshot(bill, customerName, customerMobile, displayBillNo);
+              persistSnapshot(bill, customerName, customerMobile, displayBillNo, docType);
               router.push(`/bill/preview?id=${bill.id}`);
             }}
             disabled={bill.items.length === 0}
@@ -344,11 +406,13 @@ export default function BillPage() {
           onChanged={(b) => {
             setBill(b);
             setCustomerName(b.customerName || "");
-            setBillNoInput(String(b.billNumber ?? billNoInput));
-            persistSnapshot(b, b.customerName || customerName, customerMobile, String(b.billNumber ?? billNoInput));
+            const nextNo = String(b.billNumber ?? billNoInput);
+            setBillNoInput(nextNo);
+            persistSnapshot(b, b.customerName || customerName, customerMobile, nextNo, docType);
           }}
         />
       )}
     </main>
   );
 }
+
