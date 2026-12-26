@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+﻿import type { CSSProperties } from "react";
 import type { LetterheadConfig, LineConfig } from "@/lib/types";
 
 export function lineStyle(l: LineConfig): CSSProperties {
@@ -16,9 +16,11 @@ export function lineStyle(l: LineConfig): CSSProperties {
   };
 }
 
-/** Renders the admin-designed 4-line letterhead with logo + divider. Pure inline styles so PDF capture matches. */
+/** Renders either the admin-designed letterhead lines + logo, or a full-width attached header image. */
 export default function LetterheadView({ config }: { config: LetterheadConfig }) {
-  const { logo, lines, divider, headerBg } = config;
+  const { logo, lines, divider, headerBg, headerMode, headerImage } = config;
+  const useHeaderImage = headerMode === "header_image" && !!headerImage?.dataUrl;
+
   const logoEl = logo.dataUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={logo.dataUrl} alt="Logo" style={{ height: logo.size, maxWidth: "100%", objectFit: "contain" }} />
@@ -35,7 +37,26 @@ export default function LetterheadView({ config }: { config: LetterheadConfig })
   );
 
   let body: React.ReactNode;
-  if (logo.align === "inline") {
+  if (useHeaderImage) {
+    const imgHeight = Math.min(260, Math.max(60, Number(headerImage?.height) || 120));
+    body = (
+      <div style={{ width: "100%" }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={headerImage!.dataUrl!}
+          alt="Header"
+          style={{
+            display: "block",
+            width: "100%",
+            height: `${imgHeight}px`,
+            maxWidth: "100%",
+            objectFit: "contain",
+          }}
+        />
+        {!headerImage?.hideLines && <div style={{ marginTop: 6 }}>{textBlock}</div>}
+      </div>
+    );
+  } else if (logo.align === "inline") {
     body = (
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
         {logoEl && <div style={{ flex: "0 0 auto" }}>{logoEl}</div>}

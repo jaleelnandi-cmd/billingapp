@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useRef, useState } from "react";
 import LetterheadView from "@/components/LetterheadView";
-import { FONT_OPTIONS, normalizeLetterhead, type LetterheadConfig, type LineConfig, type LogoAlign } from "@/lib/types";
+import { FONT_OPTIONS, normalizeLetterhead, type HeaderAttachmentMode, type LetterheadConfig, type LineConfig, type LogoAlign } from "@/lib/types";
 import type { AdminUser } from "@/components/admin/UsersPanel";
 
 const LINE_LABELS = ["Line 1 · Business / Shop name", "Line 2 · Category / Services", "Line 3 · Place / Address", "Line 4 · Mobile number"];
@@ -15,6 +15,7 @@ export default function LetterheadDesigner({ user, onClose }: { user: AdminUser;
   const [docBusy, setDocBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const logoRef = useRef<HTMLInputElement>(null);
+  const headerRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -37,18 +38,17 @@ export default function LetterheadDesigner({ user, onClose }: { user: AdminUser;
   function updateLine(i: number, patch: Partial<LineConfig>) {
     setConfig((c) => {
       if (!c) return c;
-      const lines = [...c.lines] as LetterheadConfig["lines"];
+      const lines = [...c.lines];
       lines[i] = { ...lines[i], ...patch };
       return { ...c, lines };
     });
   }
 
-  /** Apply an array of text lines (from paste or .docx) to header lines 1–4. */
   function applyLines(items: { text: string; heading?: boolean }[]) {
     setConfig((c) => {
       if (!c) return c;
-      const lines = [...c.lines] as LetterheadConfig["lines"];
-      items.slice(0, 4).forEach((it, i) => {
+      const lines = [...c.lines];
+      items.slice(0, lines.length).forEach((it, i) => {
         lines[i] = {
           ...lines[i],
           text: it.text,
@@ -57,7 +57,7 @@ export default function LetterheadDesigner({ user, onClose }: { user: AdminUser;
       });
       return { ...c, lines };
     });
-    flash("ok", `Applied ${Math.min(items.length, 4)} line(s) to the header. Review and save.`);
+    flash("ok", `Applied ${Math.min(items.length, config?.lines.length ?? 4)} line(s) to the header. Review and save.`);
   }
 
   function applyPaste() {
@@ -87,7 +87,28 @@ export default function LetterheadDesigner({ user, onClose }: { user: AdminUser;
     if (file.size > 800 * 1024) return flash("err", "Logo too large (max 800 KB)");
     const reader = new FileReader();
     reader.onload = () => {
-      setConfig((c) => (c ? { ...c, logo: { ...c.logo, dataUrl: String(reader.result) } } : c));
+      setConfig((c) => (c ? { ...c, headerMode: "logo" as HeaderAttachmentMode, logo: { ...c.logo, dataUrl: String(reader.result) } } : c));
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function readHeaderImage(file: File) {
+    if (file.size > 1500 * 1024) return flash("err", "Header image too large (max 1.5 MB)");
+    const reader = new FileReader();
+    reader.onload = () => {
+      setConfig((c) =>
+        c
+          ? {
+              ...c,
+              headerMode: "header_image" as HeaderAttachmentMode,
+              headerImage: {
+                dataUrl: String(reader.result),
+                height: c.headerImage?.height ?? 120,
+                hideLines: c.headerImage?.hideLines ?? true,
+              },
+            }
+          : c
+      );
     };
     reader.readAsDataURL(file);
   }
@@ -112,6 +133,8 @@ export default function LetterheadDesigner({ user, onClose }: { user: AdminUser;
   const card = "rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200";
   const label = "mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600";
   const input = "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-900";
+  const mode: HeaderAttachmentMode = config.headerMode ?? "logo";
+  const headerImg = config.headerImage ?? { dataUrl: null, height: 120, hideLines: true };
 
   return (
     <div className="grid gap-4">
@@ -137,10 +160,72 @@ export default function LetterheadDesigner({ user, onClose }: { user: AdminUser;
       </section>
 
       <section className={card}>
-        <h3 className="mb-3 text-sm font-bold text-slate-900">Logo</h3>
+        <h3 className="mb-3 text-sm font-bold text-slate-900">Logo & Header attachment</h3>
+        <div className="mb-3 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setConfig({ ...config, headerMode: "logo" })}
+            className={`rounded-lg border py-2 text-xs font-bold ${mode === "logo" ? "border-blue-900 bg-blue-900 text-white" : "border-slate-300 bg-white text-slate-800"}`}
+          >
+            Logo + Lines
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfig({ ...config, headerMode: "header_image" })}
+            className={`rounded-lg border py-2 text-xs font-bold ${mode === "header_image" ? "border-blue-900 bg-blue-900 text-white" : "border-slate-300 bg-white text-slate-800"}`}
+          >
+            Full Header Image
+          </button>
+        </div>
+
         <div className="grid gap-3">
+          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+            <span className={label}>Attach complete header (PNG / JPG)</span>
+            <input
+              ref={headerRef}
+              type="file"
+              accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+              className="block w-full text-xs"
+              onChange={(e) => e.target.files?.[0] && readHeaderImage(e.target.files[0])}
+            />
+            {headerImg.dataUrl && (
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-emerald-700">Header image attached</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfig({ ...config, headerMode: "logo", headerImage: { ...headerImg, dataUrl: null } });
+                    if (headerRef.current) headerRef.current.value = "";
+                  }}
+                  className="text-xs font-semibold text-red-600"
+                >
+                  Remove header image
+                </button>
+              </div>
+            )}
+            <div className="mt-2">
+              <span className={label}>Header height: {headerImg.height}px</span>
+              <input
+                type="range"
+                min={60}
+                max={260}
+                value={headerImg.height}
+                onChange={(e) => setConfig({ ...config, headerImage: { ...headerImg, height: Number(e.target.value) } })}
+                className="w-full"
+              />
+            </div>
+            <label className="mt-2 flex items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={headerImg.hideLines}
+                onChange={(e) => setConfig({ ...config, headerImage: { ...headerImg, hideLines: e.target.checked } })}
+              />
+              Hide text lines when using header image
+            </label>
+          </div>
+
           <div>
-            <span className={label}>Upload (PNG / JPG / SVG)</span>
+            <span className={label}>Logo upload (PNG / JPG / SVG)</span>
             <input
               ref={logoRef}
               type="file"
@@ -231,7 +316,7 @@ export default function LetterheadDesigner({ user, onClose }: { user: AdminUser;
         <div className="grid gap-4">
           {config.lines.map((l, i) => (
             <div key={i} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-              <p className="mb-2 text-xs font-bold text-blue-900">{LINE_LABELS[i]}</p>
+              <p className="mb-2 text-xs font-bold text-blue-900">{LINE_LABELS[i] ?? `Line ${i + 1}`}</p>
               <input
                 className={`${input} mb-2`}
                 value={l.text}

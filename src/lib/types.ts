@@ -1,28 +1,38 @@
-export type Align = "left" | "center" | "right";
+﻿export type Align = "left" | "center" | "right";
 export type LogoAlign = "left" | "center" | "right" | "inline";
 
 export type LineConfig = {
   text: string;
   fontFamily: string;
-  fontSize: number; // px, 10–36
+  fontSize: number; // px, 10â€“36
   bold: boolean;
   italic: boolean;
   color: string;
   align: Align;
 };
 
+export type HeaderAttachmentMode = "logo" | "header_image";
+
+export type HeaderImageConfig = {
+  dataUrl: string | null;
+  height: number; // px in 794px A4 / preview frame
+  hideLines: boolean;
+};
+
 export type LetterheadConfig = {
   logo: {
     dataUrl: string | null; // PNG/JPG/SVG as data URL
     align: LogoAlign;
-    size: number; // px height, 24–160
+    size: number; // px height, 24â€“160
   };
-  lines: [LineConfig, LineConfig, LineConfig, LineConfig];
+  lines: LineConfig[];
   headerBg: string; // background colour of header block ("transparent" allowed)
+  headerMode?: HeaderAttachmentMode;
+  headerImage?: HeaderImageConfig;
   divider: {
     enabled: boolean;
     color: string;
-    thickness: number; // px 1–6
+    thickness: number; // px 1â€“6
   };
   dateAuto: boolean; // Line 4 date is filled automatically on bill
 };
@@ -58,6 +68,8 @@ export const DEFAULT_LETTERHEAD: LetterheadConfig = {
     baseLine("Mobile: 0000000000", 12, false),
   ],
   headerBg: "transparent",
+  headerMode: "logo",
+  headerImage: { dataUrl: null, height: 120, hideLines: true },
   divider: { enabled: true, color: "#1e3a8a", thickness: 2 },
   dateAuto: true,
 };
@@ -99,3 +111,5 @@ export type BillDto = {
 };
 
 export const ROWS_PER_PAGE = 20;
+
+
