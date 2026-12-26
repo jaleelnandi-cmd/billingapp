@@ -1,11 +1,12 @@
-"use client";
+﻿"use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import LetterheadView from "@/components/LetterheadView";
 import ItemModal from "@/components/bill/ItemModal";
 import { fmtMoney } from "@/components/InvoicePages";
 import { ROWS_PER_PAGE, type BillDto, type BillItemDto } from "@/lib/types";
+import { getSavedBills, saveBillLocally, type SavedBill } from "@/lib/localBillStorage";
 
 type ModalState = { mode: "add" } | { mode: "edit"; item: BillItemDto } | null;
 
@@ -13,11 +14,41 @@ export default function BillPage() {
   const router = useRouter();
   const [bill, setBill] = useState<BillDto | null>(null);
   const [customerName, setCustomerName] = useState("");
+  const [customerMobile, setCustomerMobile] = useState("");
+  const [billNoInput, setBillNoInput] = useState("");
+  const [savedBills, setSavedBills] = useState<SavedBill[]>([]);
+  const [showBillList, setShowBillList] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
 
+  const persistSnapshot = useCallback(
+    (targetBill: BillDto, name: string, mobile: string, customBillNo?: string) => {
+      const totalAmt = targetBill.items.reduce((s, i) => s + i.amount, 0);
+      const updated = saveBillLocally({
+        billNo: String(customBillNo ?? targetBill.billNumber),
+        date: targetBill.billDate,
+        customerName: name,
+        customerMobile: mobile,
+        items: targetBill.items.map((it) => ({
+          id: it.id,
+          slNo: it.slNo,
+          name: it.itemName,
+          qty: it.quantity,
+          rate: it.rate,
+          amount: it.amount,
+        })),
+        total: totalAmt,
+        billId: targetBill.id,
+      } as any);
+      setSavedBills(updated);
+    },
+    []
+  );
+
   const load = useCallback(async () => {
+    setSavedBills(getSavedBills());
     const id = new URLSearchParams(window.location.search).get("id");
     const res = await fetch(id ? `/api/bills/${id}` : "/api/bills/current", { cache: "no-store" });
     if (res.status === 401) return router.replace("/login");
@@ -25,8 +56,14 @@ export default function BillPage() {
     if (!res.ok) {
       setError(data.error || "Could not load bill");
     } else {
-      setBill(data.bill);
-      setCustomerName(data.bill.customerName);
+      const b: BillDto = data.bill;
+      setBill(b);
+      setCustomerName(b.customerName || "");
+      setBillNoInput(String(b.billNumber ?? ""));
+      const localMatch = getSavedBills().find(
+        (sb: any) => sb.billId === b.id || String(sb.billNo) === String(b.billNumber)
+      );
+      setCustomerMobile(localMatch?.customerMobile || "");
     }
     setLoading(false);
   }, [router]);
@@ -35,7 +72,7 @@ export default function BillPage() {
     load();
   }, [load]);
 
-  async function saveHeader(patch: { customerName?: string; billDate?: string }) {
+  async function saveHeader(patch: { customerName?: string; billDate?: string; billNumber?: string }) {
     if (!bill) return;
     const res = await fetch(`/api/bills/${bill.id}`, {
       method: "PATCH",
@@ -43,8 +80,46 @@ export default function BillPage() {
       body: JSON.stringify(patch),
     });
     const data = await res.json();
-    if (res.ok) setBill(data.bill);
+    if (res.ok) {
+      setBill(data.bill);
+      setBillNoInput(String(data.bill.billNumber ?? billNoInput));
+      persistSnapshot(data.bill, customerName, customerMobile, String(data.bill.billNumber ?? billNoInput));
+    } else if (patch.billNumber !== undefined) {
+      // Server rejected billNumber edit; keep local override for this session/snapshot
+      persistSnapshot(bill, customerName, customerMobile, patch.billNumber);
+      setNotice("Bill no. saved locally (server did not update number).");
+      setTimeout(() => setNotice(""), 3500);
+    }
   }
+
+  function handleSelectSavedBill(sb: SavedBill & { billId?: string }) {
+    setShowBillList(false);
+    setBillNoInput(String(sb.billNo));
+    setCustomerName(sb.customerName || "");
+    setCustomerMobile(sb.customerMobile || "");
+    if (sb.billId) {
+      router.push(`/bill?id=${encodeURIComponent(sb.billId)}`);
+    } else if (bill) {
+      setBill({
+        ...bill,
+        billDate: sb.date || bill.billDate,
+        customerName: sb.customerName || "",
+      });
+      setNotice(`Loaded local snapshot for Bill #${sb.billNo}`);
+      setTimeout(() => setNotice(""), 3500);
+    }
+  }
+
+  const matchedBills = useMemo(() => {
+    const q = billNoInput.trim().toLowerCase();
+    if (!q) return savedBills.slice(0, 15);
+    return savedBills.filter(
+      (b) =>
+        String(b.billNo).toLowerCase().includes(q) ||
+        (b.customerName || "").toLowerCase().includes(q) ||
+        (b.customerMobile || "").includes(q)
+    );
+  }, [billNoInput, savedBills]);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -68,13 +143,14 @@ export default function BillPage() {
   const total = bill.items.reduce((s, i) => s + i.amount, 0);
   const pages = Math.max(1, Math.ceil(bill.items.length / ROWS_PER_PAGE));
   const card = "rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200";
+  const displayBillNo = billNoInput || String(bill.billNumber);
 
   return (
     <main className="flex min-h-dvh flex-col pb-3">
       <header className="sticky top-0 z-20 flex items-center justify-between bg-slate-900 px-4 py-3 text-white">
         <div>
           <p className="text-xs text-slate-300">Logged in as {bill.mobile}</p>
-          <p className="text-base font-bold">New Bill #{bill.billNumber}</p>
+          <p className="text-base font-bold">New Bill #{displayBillNo}</p>
         </div>
         <button onClick={logout} className="rounded-lg bg-white/10 px-3 py-1.5 text-sm font-semibold">
           Logout
@@ -82,7 +158,6 @@ export default function BillPage() {
       </header>
 
       <div className="grid gap-4 p-4">
-        {/* Read-only letterhead designed by admin */}
         <section className={card}>
           <LetterheadView config={bill.letterhead} />
         </section>
@@ -96,16 +171,75 @@ export default function BillPage() {
               id="cust"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
-              onBlur={() => customerName !== bill.customerName && saveHeader({ customerName })}
+              onBlur={() => {
+                if (customerName !== bill.customerName) saveHeader({ customerName });
+                persistSnapshot(bill, customerName, customerMobile, displayBillNo);
+              }}
               placeholder="Enter customer name"
               className="w-full rounded-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
             />
           </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600" htmlFor="cust-mobile">
+              Customer mobile number
+            </label>
+            <input
+              id="cust-mobile"
+              type="tel"
+              inputMode="numeric"
+              maxLength={15}
+              value={customerMobile}
+              onChange={(e) => setCustomerMobile(e.target.value.replace(/[^\d+ ]/g, ""))}
+              onBlur={() => persistSnapshot(bill, customerName, customerMobile, displayBillNo)}
+              placeholder="Enter customer mobile number"
+              className="w-full rounded-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Bill no.</span>
-              <div className="rounded-xl bg-slate-100 px-3 py-3 font-bold text-slate-900">{bill.billNumber}</div>
+            <div className="relative">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600" htmlFor="bill-no">
+                Bill no. (Editable / Search)
+              </label>
+              <input
+                id="bill-no"
+                value={billNoInput}
+                onFocus={() => setShowBillList(true)}
+                onBlur={() => {
+                  setTimeout(() => setShowBillList(false), 160);
+                  const trimmed = billNoInput.trim();
+                  if (trimmed && trimmed !== String(bill.billNumber)) {
+                    saveHeader({ billNumber: trimmed });
+                  }
+                }}
+                onChange={(e) => {
+                  setBillNoInput(e.target.value);
+                  setShowBillList(true);
+                }}
+                placeholder="Bill no."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-3 font-bold text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
+              />
+
+              {showBillList && matchedBills.length > 0 && (
+                <ul className="absolute left-0 right-0 z-30 mt-1 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl divide-y divide-slate-100">
+                  {matchedBills.map((sb, i) => (
+                    <li key={`${sb.billNo}-${i}`}>
+                      <button
+                        type="button"
+                        onMouseDown={() => handleSelectSavedBill(sb as any)}
+                        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-blue-50"
+                      >
+                        <span className="font-bold text-blue-900">#{sb.billNo}</span>
+                        <span className="mx-2 truncate text-slate-700">{sb.customerName || "No name"}</span>
+                        <span className="shrink-0 text-[11px] text-slate-500">{sb.date}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600" htmlFor="date">
                 Date
@@ -114,11 +248,18 @@ export default function BillPage() {
                 id="date"
                 type="date"
                 value={bill.billDate}
-                onChange={(e) => e.target.value && saveHeader({ billDate: e.target.value })}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  saveHeader({ billDate: e.target.value });
+                }}
                 className="w-full rounded-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-700"
               />
             </div>
           </div>
+
+          <p className="text-[11px] text-slate-500">
+            Local phone cache: {savedBills.length}/50 bills saved (oldest auto-deleted after 50).
+          </p>
         </section>
 
         <section className={card}>
@@ -164,6 +305,7 @@ export default function BillPage() {
           {bill.items.length > 0 && <p className="mt-2 text-xs text-slate-500">Tap an item to edit or delete.</p>}
         </section>
 
+        {notice && <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">{notice}</p>}
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       </div>
 
@@ -180,7 +322,10 @@ export default function BillPage() {
             + Add Item
           </button>
           <button
-            onClick={() => router.push(`/bill/preview?id=${bill.id}`)}
+            onClick={() => {
+              persistSnapshot(bill, customerName, customerMobile, displayBillNo);
+              router.push(`/bill/preview?id=${bill.id}`);
+            }}
             disabled={bill.items.length === 0}
             className="h-12 rounded-xl bg-emerald-600 text-sm font-bold text-white disabled:opacity-40 active:scale-[0.99]"
           >
@@ -198,7 +343,9 @@ export default function BillPage() {
           onClose={() => setModal(null)}
           onChanged={(b) => {
             setBill(b);
-            setCustomerName(b.customerName);
+            setCustomerName(b.customerName || "");
+            setBillNoInput(String(b.billNumber ?? billNoInput));
+            persistSnapshot(b, b.customerName || customerName, customerMobile, String(b.billNumber ?? billNoInput));
           }}
         />
       )}
